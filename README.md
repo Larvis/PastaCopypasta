@@ -1,40 +1,44 @@
 # PastaCopypasta
 
-Локальная история буфера обмена для macOS 13 и новее. Swift, AppKit и SwiftUI, без сторонних зависимостей. Лицензия MIT.
+**English** · [Русский](README.ru.md)
 
-## Сборка и установка
+Local clipboard history for macOS 13 and later. Swift, AppKit and SwiftUI, no third-party dependencies. MIT license.
 
-Готовых сборок нет: приложение не подписано сертификатом Developer ID, поэтому собирайте его сами.
+The app interface is in Russian.
+
+## Build and install
+
+There are no prebuilt downloads: the app is not signed with a Developer ID certificate, so build it yourself.
 
 ```sh
 xcode-select --install
 ./scripts/build-app.sh universal
 ```
 
-Если Command Line Tools уже установлены, первую команду можно пропустить. Без аргумента скрипт собирает только под текущий Mac. Результат — `dist/PastaCopypasta.app` и `dist/PastaCopypasta-<версия>.dmg` с ярлыком «Программы»: откройте DMG и перетащите приложение в «Программы». Версия берётся из `Resources/Info.plist`.
+Skip the first command if the Command Line Tools are already installed. Without an argument the script builds for the current Mac only. The output is `dist/PastaCopypasta.app` and `dist/PastaCopypasta-<version>.dmg` with an Applications shortcut: open the DMG and drag the app into Applications. The version comes from `Resources/Info.plist`.
 
-Значок приложения — `Resources/AppIcon.png` (1024×1024, прозрачный фон); `.icns` собирается из него автоматически. Чтобы сделать его заново из картинки на белом фоне: `swift scripts/make-icon.swift исходник.png Resources/AppIcon.png`.
+The app icon is `Resources/AppIcon.png` (1024×1024, transparent background); the `.icns` is generated from it automatically. To regenerate it from an image on a white background: `swift scripts/make-icon.swift source.png Resources/AppIcon.png`.
 
-По умолчанию используется локальная ad-hoc-подпись. Для распространения через Developer ID задайте `PASTA_SIGNING_IDENTITY` и проведите нотаризацию.
+Builds use a local ad-hoc signature by default. To distribute with a Developer ID, set `PASTA_SIGNING_IDENTITY` and notarize the app.
 
-## Как пользоваться
+## Usage
 
-| Действие | Результат |
+| Action | Result |
 | --- | --- |
-| Копирование в любом приложении | Новая запись появляется сверху и становится текущей. При повторном копировании того же содержимого запись перемещается в начало. |
-| Открытие PastaCopypasta в Finder, Ctrl + Shift + V или клик по значку в строке меню | Открывает панель под строкой меню и выделяет текущую запись. |
-| Поиск | Ищет по содержимому, типу и названию приложения. Фильтры над списком показывают записи одного типа. |
-| Стрелки ↑ ↓ или щелчок по записи | Выбирают запись. Изображения и группы файлов видны прямо в списке. |
-| Кнопка «Скопировать» | Записывает выбранную запись в системный буфер и закрывает окно. После этого её можно вставлять через ⌘V. |
-| Кнопка «Вставить», ⌘V или Enter при открытой истории | Вставляет выбранную запись в активное поле приложения, из которого открыли историю. Если приложение сменилось или для автовставки не хватает разрешения, запись остаётся в буфере. |
-| Esc | Закрывает окно. |
+| Copy in any app | The new item appears at the top and becomes current. Copying the same content again moves its item to the top. |
+| Open PastaCopypasta in Finder, press Ctrl + Shift + V, or click the menu bar icon | Opens the panel under the menu bar with the current item selected. |
+| Search | Matches content, type and app name. The filters above the list show items of one type. |
+| ↑ ↓ arrows or click an item | Selects an item. Images and groups of files are previewed right in the list. |
+| Copy button («Скопировать») | Puts the selected item on the system clipboard and closes the panel. Paste it with ⌘V. |
+| Paste button («Вставить»), ⌘V or Enter while the history is open | Pastes the selected item into the active field of the app the history was opened from. If that app has changed or auto-paste lacks permission, the item stays on the clipboard. |
+| Esc | Closes the panel. |
 
-Если запись содержит идентификатор приложения-источника, история показывает его значок и название. Иначе для новых записей источником считается приложение, активное в момент обнаружения копирования. Такой источник помечен в подсказке как вероятный. Записи без определённого источника показывают значок типа содержимого.
+If an item carries the bundle identifier of its source app, the history shows that app's icon and name. Otherwise the app that was active when the copy was detected is treated as the source, and the tooltip marks it as probable. Items with no known source show an icon for their content type.
 
-Настройки доступны через шестерёнку в панели истории. Можно поменять сочетание клавиш, настроить автозапуск, приостановить запись, выбрать размер списка и очистить историю.
+Settings are behind the gear button in the history panel: change the shortcut, launch at login, pause recording, set the history size and clear the history.
 
-Для вставки из открытой истории выдайте PastaCopypasta разрешение в «Конфиденциальность и безопасность → Универсальный доступ». Кнопка запроса и текущий статус доступны в настройках PastaCopypasta. На версиях macOS с контролем программного чтения буфера разрешите PastaCopypasta доступ к буферу в системном запросе или настройках macOS.
+To paste from the open history, grant PastaCopypasta access in System Settings → Privacy & Security → Accessibility. The request button and current status are in PastaCopypasta settings. On macOS versions that control programmatic clipboard reading, allow PastaCopypasta clipboard access in the system prompt or in macOS settings.
 
-## Данные
+## Data
 
-История хранится на диске в `~/Library/Application Support/PastaCopypasta/History.plist`. Сохраняются доступные форматы элементов, включая текст, ссылки, изображения, форматирование и ссылки на файлы. Элементы, которые приложение пометило как скрытые, временные или автоматически сгенерированные, пропускаются. Лимит — 32 МБ на запись и 128 МБ на всю историю. PastaCopypasta проверяет буфер четыре раза в секунду, поэтому несколько изменений между проверками могут выглядеть как одно. Записанное содержимое доступно локальной учётной записи. Сетевых функций в приложении нет.
+History is stored at `~/Library/Application Support/PastaCopypasta/History.plist`. All available item formats are saved, including text, links, images, rich text and file references. Items that the source app marks as concealed, transient or auto-generated are skipped. Limits: 32 MB per item and 128 MB for the whole history. PastaCopypasta checks the clipboard four times per second, so several changes between checks may be recorded as one. Saved content is readable by the local user account. The app has no network features.
