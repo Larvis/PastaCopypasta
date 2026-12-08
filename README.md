@@ -6,6 +6,23 @@ Local clipboard history for macOS 13 and later. Swift, AppKit and SwiftUI, no th
 
 The app interface is in Russian.
 
+<p align="center">
+  <img src="docs/screenshots/history-light.png" width="360" alt="Clipboard history, light mode">
+  <img src="docs/screenshots/history-dark.png" width="360" alt="Clipboard history, dark mode">
+</p>
+
+Text, links, images and groups of files in one list, with the source app's icon. The ✓ marks the item that is on the system clipboard right now.
+
+## Keyboard shortcuts
+
+| Keys | What it does |
+| --- | --- |
+| Ctrl + Shift + V | Open the history on the current item (configurable in settings) |
+| ↑ ↓ | Move through the list |
+| Enter or ⌘V | Paste the selected item where the cursor was |
+| Esc | Close the panel |
+| Type anything | Search the history |
+
 ## Build and install
 
 There are no prebuilt downloads: the app is not signed with a Developer ID certificate, so build it yourself.
@@ -32,6 +49,11 @@ Builds use a local ad-hoc signature by default. To distribute with a Developer I
 | Copy button («Скопировать») | Puts the selected item on the system clipboard and closes the panel. Paste it with ⌘V. |
 | Paste button («Вставить»), ⌘V or Enter while the history is open | Pastes the selected item into the active field of the app the history was opened from. If that app has changed or auto-paste lacks permission, the item stays on the clipboard. |
 | Esc | Closes the panel. |
+
+<p align="center">
+  <img src="docs/screenshots/search.png" width="360" alt="Search across file names">
+  <img src="docs/screenshots/settings.png" width="400" alt="Settings window">
+</p>
 
 If an item carries the bundle identifier of its source app, the history shows that app's icon and name. Otherwise the app that was active when the copy was detected is treated as the source, and the tooltip marks it as probable. Items with no known source show an icon for their content type.
 
