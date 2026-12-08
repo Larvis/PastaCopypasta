@@ -20,14 +20,31 @@ struct Shortcut: Codable {
             (event.keyCode == kVK_ANSI_V || event.charactersIgnoringModifiers?.lowercased() == "v")
     }
 
+    /// Буква или цифра физической клавиши в английской раскладке (ANSI), независимо от текущей раскладки.
+    static func latinKey(for keyCode: UInt32) -> String? {
+        let keys: [Int: String] = [
+            kVK_ANSI_A: "A", kVK_ANSI_B: "B", kVK_ANSI_C: "C", kVK_ANSI_D: "D", kVK_ANSI_E: "E",
+            kVK_ANSI_F: "F", kVK_ANSI_G: "G", kVK_ANSI_H: "H", kVK_ANSI_I: "I", kVK_ANSI_J: "J",
+            kVK_ANSI_K: "K", kVK_ANSI_L: "L", kVK_ANSI_M: "M", kVK_ANSI_N: "N", kVK_ANSI_O: "O",
+            kVK_ANSI_P: "P", kVK_ANSI_Q: "Q", kVK_ANSI_R: "R", kVK_ANSI_S: "S", kVK_ANSI_T: "T",
+            kVK_ANSI_U: "U", kVK_ANSI_V: "V", kVK_ANSI_W: "W", kVK_ANSI_X: "X", kVK_ANSI_Y: "Y",
+            kVK_ANSI_Z: "Z", kVK_ANSI_0: "0", kVK_ANSI_1: "1", kVK_ANSI_2: "2", kVK_ANSI_3: "3",
+            kVK_ANSI_4: "4", kVK_ANSI_5: "5", kVK_ANSI_6: "6", kVK_ANSI_7: "7", kVK_ANSI_8: "8",
+            kVK_ANSI_9: "9"
+        ]
+        return keys[Int(keyCode)]
+    }
+
+    /// Номер 1…9 для ⌘1…⌘9 по физической клавише.
+    static func digit(for keyCode: UInt16) -> Int? {
+        latinKey(for: UInt32(keyCode)).flatMap(Int.init).flatMap { (1...9).contains($0) ? $0 : nil }
+    }
+
     init?(event: NSEvent) {
         guard !Self.isPaste(event) else { return nil }
         let flags = event.modifierFlags
         guard flags.contains(.command) || flags.contains(.control) || flags.contains(.option),
-              let key = event.charactersIgnoringModifiers?.uppercased(),
-              key.unicodeScalars.count == 1,
-              let scalar = key.unicodeScalars.first,
-              CharacterSet.alphanumerics.contains(scalar) else { return nil }
+              let key = Self.latinKey(for: UInt32(event.keyCode)) else { return nil }
         keyCode = UInt32(event.keyCode)
         modifiers = 0
         if flags.contains(.command) { modifiers |= UInt32(cmdKey) }
@@ -40,7 +57,7 @@ struct Shortcut: Codable {
     var label: String {
         [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")]
             .filter { modifiers & UInt32($0.0) != 0 }
-            .map(\.1).joined() + key
+            .map(\.1).joined() + (Self.latinKey(for: keyCode) ?? key)
     }
 }
 

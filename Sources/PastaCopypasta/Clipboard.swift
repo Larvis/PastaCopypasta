@@ -49,6 +49,23 @@ struct ClipboardEntry: Codable, Identifiable {
     let date: Date
     let items: [Item]
     var source: ClipboardSource?
+    /// nil в старых сохранённых историях.
+    var pinned: Bool?
+
+    var isPinned: Bool { pinned == true }
+
+    var plainText: String? {
+        for type in [NSPasteboard.PasteboardType.string, .URL] {
+            if let data = firstItem[type.rawValue], let string = String(data: data, encoding: .utf8) {
+                return string
+            }
+        }
+        return nil
+    }
+
+    var byteCount: Int {
+        items.reduce(0) { sum, item in sum + item.formats.values.reduce(0) { $0 + $1.count } }
+    }
 
     var displayedSource: ClipboardSource? {
         source ?? ClipboardSource.identify(in: items, foreground: nil)
@@ -118,21 +135,57 @@ final class ClipboardHistory: ObservableObject {
     @Published private(set) var captureNotice: String?
     @Published private(set) var accessStatus = ""
 
-    @Published var paused = UserDefaults.standard.bool(forKey: "paused") {
+    /// Менеджеры паролей и связка ключей: то, что скопировано в них, не записывается.
+    static let defaultExcludedApps = [
+        "com.1password.1password",
+        "com.agilebits.onepassword7",
+        "com.bitwarden.desktop",
+        "org.keepassxc.keepassxc",
+        "com.lastpass.LastPass",
+        "com.apple.keychainaccess",
+        "com.apple.Passwords"
+    ]
+    static let retentionChoices = [0, 1, 7, 30, 90]
+    /// Названия из стандартного списка — для приложений, которые не установлены.
+    static let knownAppNames = [
+        "com.1password.1password": "1Password",
+        "com.agilebits.onepassword7": "1Password 7",
+        "com.bitwarden.desktop": "Bitwarden",
+        "org.keepassxc.keepassxc": "KeePassXC",
+        "com.lastpass.LastPass": "LastPass",
+        "com.apple.keychainaccess": "Связка ключей",
+        "com.apple.Passwords": "Пароли"
+    ]
+
+    @Published var paused: Bool {
+        didSet { defaults.set(paused, forKey: "paused") }
+    }
+
+    /// Сколько незакреплённых записей хранить.
+    @Published var limit: Int {
         didSet {
-            UserDefaults.standard.set(paused, forKey: "paused")
+            defaults.set(limit, forKey: "historyLimit")
+            cleanup()
         }
     }
 
-    @Published var limit = UserDefaults.standard.object(forKey: "historyLimit") as? Int ?? 100 {
+    /// Через сколько дней удалять незакреплённые записи; 0 — не удалять.
+    @Published var retentionDays: Int {
         didSet {
-            UserDefaults.standard.set(limit, forKey: "historyLimit")
-            trim()
-            save()
+            defaults.set(retentionDays, forKey: "retentionDays")
+            cleanup()
         }
     }
+
+    /// Bundle ID приложений, копирование из которых не записывается.
+    @Published private(set) var excludedApps: [String] {
+        didSet { defaults.set(excludedApps, forKey: "excludedApps") }
+    }
+
+    var now: () -> Date = Date.init
 
     private let board: NSPasteboard
+    private let defaults: UserDefaults
     private var observedChange: Int?
     private var timer: Timer?
     private let storage: URL
@@ -148,10 +201,16 @@ final class ClipboardHistory: ObservableObject {
     init(
         board: NSPasteboard = .general,
         storage: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("PastaCopypasta/History.plist")
+            .appendingPathComponent("PastaCopypasta/History.plist"),
+        defaults: UserDefaults = .standard
     ) {
         self.board = board
         self.storage = storage
+        self.defaults = defaults
+        paused = defaults.bool(forKey: "paused")
+        limit = defaults.object(forKey: "historyLimit") as? Int ?? 100
+        retentionDays = defaults.object(forKey: "retentionDays") as? Int ?? 30
+        excludedApps = defaults.stringArray(forKey: "excludedApps") ?? Self.defaultExcludedApps
         if let data = try? Data(contentsOf: storage) {
             do {
                 let snapshot = try PropertyListDecoder().decode(Snapshot.self, from: data)
@@ -220,6 +279,12 @@ final class ClipboardHistory: ObservableObject {
             save()
             return
         }
+        if let app = sourceApp(of: items, foreground: foreground), excludedApps.contains(app) {
+            selectedID = nil
+            captureNotice = "Скопировано в исключённом приложении — не записано."
+            save()
+            return
+        }
 
         var bytes = 0
         var snapshot: [ClipboardEntry.Item] = []
@@ -247,24 +312,79 @@ final class ClipboardHistory: ObservableObject {
         }
         if firstPoll, entries.first(where: { $0.id == selectedID })?.items == snapshot { return }
 
-        let id = entries.first(where: { $0.items == snapshot })?.id ?? UUID()
+        let existing = entries.first(where: { $0.items == snapshot })
+        let id = existing?.id ?? UUID()
         entries.removeAll { $0.id == id }
         let source = ClipboardSource.identify(in: snapshot, foreground: foreground)
-        entries.insert(ClipboardEntry(id: id, date: Date(), items: snapshot, source: source), at: 0)
+        entries.insert(ClipboardEntry(id: id, date: now(), items: snapshot, source: source,
+                                      pinned: existing?.pinned), at: 0)
         selectedID = id
         trim()
         save()
     }
 
+    /// Bundle ID источника без чтения самих данных: метка источника или активное приложение.
+    private func sourceApp(of items: [NSPasteboardItem], foreground: NSRunningApplication?) -> String? {
+        let marker = NSPasteboard.PasteboardType(ClipboardSource.marker)
+        if let id = items.lazy.compactMap({ $0.string(forType: marker) }).first, !id.isEmpty { return id }
+        let remote = NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")
+        guard !items.contains(where: { $0.types.contains(remote) }),
+              foreground?.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+        return foreground?.bundleIdentifier
+    }
+
+    func togglePin(_ id: UUID) {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[index].pinned = entries[index].isPinned ? nil : true
+        cleanup()
+    }
+
+    func remove(_ id: UUID) {
+        entries.removeAll { $0.id == id }
+        if selectedID == id { selectedID = nil }
+        save()
+    }
+
+    func exclude(_ bundleID: String) {
+        guard !excludedApps.contains(bundleID) else { return }
+        excludedApps.append(bundleID)
+        entries.removeAll { $0.source?.bundleID == bundleID && !$0.isPinned }
+        trim()
+        save()
+    }
+
+    func include(_ bundleID: String) {
+        excludedApps.removeAll { $0 == bundleID }
+    }
+
+    func resetExcludedApps() {
+        excludedApps = Self.defaultExcludedApps
+    }
+
+    /// Применяет лимит и срок хранения; вызывается по таймеру и при открытии истории.
+    func cleanup() {
+        let before = entries.map(\.id)
+        trim()
+        if entries.map(\.id) != before { save() }
+    }
+
+    /// Кладёт запись в буфер. `plainText` — только текст, без форматирования.
     @discardableResult
-    func select(_ id: UUID) -> Int? {
+    func select(_ id: UUID, plainText: Bool = false) -> Int? {
         guard let entry = entries.first(where: { $0.id == id }) else { return nil }
-        let items = entry.items.map { snapshot in
+        let items: [NSPasteboardItem]
+        if plainText, let text = entry.plainText {
             let item = NSPasteboardItem()
-            for (type, data) in snapshot.formats {
-                item.setData(data, forType: NSPasteboard.PasteboardType(type))
+            item.setString(text, forType: .string)
+            items = [item]
+        } else {
+            items = entry.items.map { snapshot in
+                let item = NSPasteboardItem()
+                for (type, data) in snapshot.formats {
+                    item.setData(data, forType: NSPasteboard.PasteboardType(type))
+                }
+                return item
             }
-            return item
         }
         board.clearContents()
         let written = board.writeObjects(items)
@@ -281,23 +401,30 @@ final class ClipboardHistory: ObservableObject {
         return observedChange
     }
 
+    /// Очищает историю; закреплённые записи остаются.
     func clear() {
         observedChange = board.changeCount
-        entries = []
-        selectedID = nil
+        entries.removeAll { !$0.isPinned }
+        if let selectedID, !entries.contains(where: { $0.id == selectedID }) { self.selectedID = nil }
         captureNotice = nil
         save()
     }
 
+    /// Закреплённые записи не удаляются ни лимитом, ни сроком хранения, ни объёмом.
     private func trim() {
-        var bytes = 0
-        let retained = entries.prefix(max(1, limit)).prefix { entry in
-            bytes += entry.items.reduce(0) { sum, item in
-                sum + item.formats.values.reduce(0) { $0 + $1.count }
-            }
-            return bytes <= historySizeLimit
+        let cutoff = retentionDays > 0 ? now().addingTimeInterval(-Double(retentionDays) * 86_400) : nil
+        var bytes = entries.filter(\.isPinned).reduce(0) { $0 + $1.byteCount }
+        var kept = 0
+        let retained = entries.filter { entry in
+            if entry.isPinned { return true }
+            if let cutoff, entry.date < cutoff { return false }
+            guard kept < max(1, limit) else { return false }
+            bytes += entry.byteCount
+            guard bytes <= historySizeLimit else { return false }
+            kept += 1
+            return true
         }
-        if retained.count < entries.count { entries = Array(retained) }
+        if retained.count < entries.count { entries = retained }
         if let selectedID, !entries.contains(where: { $0.id == selectedID }) {
             self.selectedID = nil
         }

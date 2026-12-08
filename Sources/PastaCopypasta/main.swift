@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var keyMonitor: Any?
     private var appObserver: NSObjectProtocol?
     private var permissionTimer: Timer?
+    private var cleanupTimer: Timer?
     private var lastExternalApp: NSRunningApplication?
     private var pasteTarget: NSRunningApplication?
     private var pasteJob: UUID?
@@ -38,6 +39,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.refreshPermissions() }
         RunLoop.main.add(timer, forMode: .common)
         permissionTimer = timer
+        let cleanup = Timer(timeInterval: 3600, repeats: true) { [weak self] _ in self?.history.cleanup() }
+        RunLoop.main.add(cleanup, forMode: .common)
+        cleanupTimer = cleanup
+        history.cleanup()
 
         let launchEvent = NSAppleEventManager.shared().currentAppleEvent
         let automaticLaunch = launchEvent?.paramDescriptor(forKeyword: keyAELaunchedAsLogInItem) != nil ||
@@ -99,6 +104,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         pasteJob = nil
         picker.pasteNotice = nil
         history.poll()
+        history.cleanup()
+        picker.quickPaste = preferences.quickPaste
         settings?.orderOut(nil)
         picker.query = ""
         picker.filter = .all
@@ -109,7 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         let panel = HistoryPanel(content: HistoryView(
             history: history, state: picker,
-            choose: { [weak self] id, paste in self?.choose(id, paste: paste) },
+            choose: { [weak self] id, mode in self?.choose(id, mode: mode) },
             openSettings: { [weak self] in self?.openSettings() },
             quit: { [weak self] in self?.quit() }
         ), anchor: anchor)
@@ -128,10 +135,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func choose(_ id: UUID, paste: Bool) {
+    private func choose(_ id: UUID, mode: PasteMode) {
         picker.pasteNotice = nil
-        guard let changeCount = history.select(id) else { return }
-        guard paste else {
+        guard let changeCount = history.select(id, plainText: mode == .pastePlain) else { return }
+        guard mode != .copy else {
             dismissHistory(restoreFocus: true)
             return
         }
@@ -187,10 +194,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func pasteHighlightedEntry() {
-        if let id = picker.highlightedID, picker.filtered(history.entries).contains(where: { $0.id == id }) {
-            choose(id, paste: true)
-        }
+    private var highlightedID: UUID? {
+        guard let id = picker.highlightedID,
+              picker.filtered(history.entries).contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
+
+    private func pasteHighlightedEntry(plain: Bool = false) {
+        if let id = highlightedID { choose(id, mode: plain ? .pastePlain : .paste) }
     }
 
     private func handleKey(_ event: NSEvent) -> NSEvent? {
@@ -210,6 +221,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return nil
         }
         let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        if flags == .command {
+            // Клавиши по физическому положению: работают в любой раскладке.
+            if preferences.quickPaste, let number = Shortcut.digit(for: event.keyCode) {
+                let entries = picker.filtered(history.entries)
+                if number <= entries.count, !event.isARepeat { choose(entries[number - 1].id, mode: .paste) }
+                return nil
+            }
+            if event.keyCode == kVK_ANSI_P {
+                if let id = highlightedID { history.togglePin(id) }
+                return nil
+            }
+            if event.keyCode == kVK_Delete, picker.query.isEmpty {
+                if let id = highlightedID {
+                    picker.move(1, entries: history.entries)
+                    if picker.highlightedID == id { picker.move(-1, entries: history.entries) }
+                    history.remove(id)
+                }
+                return nil
+            }
+            return event
+        }
+        if flags == .option, [kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(event.keyCode)) {
+            if !event.isARepeat { pasteHighlightedEntry(plain: true) }
+            return nil
+        }
         guard flags.isEmpty else { return event }
         switch Int(event.keyCode) {
         case kVK_Escape:
@@ -229,7 +265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func openSettings() {
         dismissHistory(restoreFocus: false)
         if settings == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 490, height: 570),
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 490, height: 680),
                                   styleMask: [.titled, .closable, .resizable],
                                   backing: .buffered, defer: false)
             window.title = "Настройки PastaCopypasta"

@@ -1,8 +1,13 @@
 import AppKit
 import SwiftUI
 
+enum PasteMode {
+    case copy, paste, pastePlain
+}
+
 enum ClipFilter: String, CaseIterable {
     case all = "Все"
+    case pinned = "Закреплённые"
     case text = "Текст"
     case links = "Ссылки"
     case files = "Файлы"
@@ -11,6 +16,7 @@ enum ClipFilter: String, CaseIterable {
     func includes(_ entry: ClipboardEntry) -> Bool {
         switch self {
         case .all: return true
+        case .pinned: return entry.isPinned
         case .text: return entry.kind == "Текст" || entry.kind == "Форматированный текст"
         case .links: return entry.kind == "Ссылка"
         case .files: return entry.kind == "Файлы"
@@ -24,6 +30,7 @@ final class PickerState: ObservableObject {
     @Published var filter: ClipFilter = .all
     @Published var highlightedID: UUID?
     @Published var pasteNotice: String?
+    @Published var quickPaste = true
 
     func filtered(_ entries: [ClipboardEntry]) -> [ClipboardEntry] {
         entries.filter { entry in
@@ -95,7 +102,7 @@ struct HistoryView: View {
     @ObservedObject var state: PickerState
     @Environment(\.colorScheme) private var colorScheme
     @FocusState private var searchFocused: Bool
-    let choose: (UUID, Bool) -> Void
+    let choose: (UUID, PasteMode) -> Void
     let openSettings: () -> Void
     let quit: () -> Void
 
@@ -220,17 +227,19 @@ struct HistoryView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(spacing: 7) {
-                    ForEach(entries) { entry in
+                    ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                         Button {
                             state.highlightedID = entry.id
                         } label: {
                             ClipRow(
                                 entry: entry,
                                 selected: entry.id == state.highlightedID,
-                                inClipboard: entry.id == history.selectedID
+                                inClipboard: entry.id == history.selectedID,
+                                number: state.quickPaste && index < 9 ? index + 1 : nil
                             )
                         }
                         .buttonStyle(.plain)
+                        .contextMenu { menu(for: entry) }
                         .id(entry.id)
                     }
                 }
@@ -244,6 +253,18 @@ struct HistoryView: View {
             }
         }
         .frame(maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func menu(for entry: ClipboardEntry) -> some View {
+        Button("Вставить") { choose(entry.id, .paste) }
+        if entry.plainText != nil {
+            Button("Вставить без форматирования") { choose(entry.id, .pastePlain) }
+        }
+        Button("Скопировать") { choose(entry.id, .copy) }
+        Divider()
+        Button(entry.isPinned ? "Открепить" : "Закрепить") { history.togglePin(entry.id) }
+        Button("Удалить", role: .destructive) { history.remove(entry.id) }
     }
 
     private var emptyState: some View {
@@ -275,7 +296,7 @@ struct HistoryView: View {
             }
             Spacer(minLength: 4)
             Button {
-                if let id = highlightedEntry?.id { choose(id, false) }
+                if let id = highlightedEntry?.id { choose(id, .copy) }
             } label: {
                 Label("Скопировать", systemImage: "doc.on.doc")
             }
@@ -283,12 +304,12 @@ struct HistoryView: View {
             .controlSize(.small)
             .disabled(highlightedEntry == nil)
             Button("Вставить") {
-                if let id = highlightedEntry?.id { choose(id, true) }
+                if let id = highlightedEntry?.id { choose(id, .paste) }
             }
             .buttonStyle(.borderedProminent)
             .tint(.gray)
             .controlSize(.small)
-            .help("⌘V или Enter")
+            .help("⌘V или Enter; ⌥Enter — без форматирования")
             .disabled(highlightedEntry == nil)
         }
         .font(.caption)
@@ -302,6 +323,7 @@ private struct ClipRow: View {
     let entry: ClipboardEntry
     let selected: Bool
     let inClipboard: Bool
+    let number: Int?
 
     private var icon: String {
         switch entry.kind {
@@ -344,11 +366,22 @@ private struct ClipRow: View {
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
+                    if entry.isPinned {
+                        Image(systemName: "pin.fill")
+                            .accessibilityLabel("Закреплено")
+                    }
                     Text(entry.date, style: .time)
                         .monospacedDigit()
                     if inClipboard {
                         Image(systemName: "checkmark.circle")
                             .accessibilityLabel("В системном буфере")
+                    }
+                    if let number {
+                        Text("⌘\(number)")
+                            .monospacedDigit()
+                            .padding(.horizontal, 4)
+                            .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 4))
+                            .accessibilityLabel("Быстрая вставка: Command \(number)")
                     }
                 }
                 .font(.caption)

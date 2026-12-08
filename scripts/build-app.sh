@@ -48,7 +48,11 @@ iconutil -c icns "$iconset" -o "$build/AppIcon.icns"
 install -m 644 "$build/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 install -m 644 Resources/Info.plist "$app/Contents/Info.plist"
 
-codesign --force --sign "${PASTA_SIGNING_IDENTITY:--}" "$app"
+# Подпись: PASTA_SIGNING_IDENTITY, иначе имя из .signing-identity (локальный файл, не в git), иначе ad-hoc.
+# С постоянным сертификатом macOS не сбрасывает «Универсальный доступ» после каждой пересборки.
+identity="${PASTA_SIGNING_IDENTITY:-}"
+[ -z "$identity" ] && [ -f .signing-identity ] && identity="$(head -n 1 .signing-identity)"
+codesign --force --sign "${identity:--}" "$app"
 codesign --verify --strict "$app"
 
 # DMG: приложение, ярлык «Программы» и значок тома.
