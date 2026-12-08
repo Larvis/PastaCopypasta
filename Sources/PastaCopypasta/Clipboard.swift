@@ -1,0 +1,328 @@
+import AppKit
+import ImageIO
+
+struct ClipboardSource: Codable {
+    static let marker = "org.nspasteboard.source"
+    private static let iconCache = NSCache<NSString, NSImage>()
+
+    let bundleID: String
+    let name: String
+    let inferred: Bool
+    var bundlePath: String?
+
+    var icon: NSImage? {
+        let key = bundleID as NSString
+        if let image = Self.iconCache.object(forKey: key) { return image }
+        let recordedBundle = bundlePath.flatMap { Bundle(path: $0) }
+        let registeredURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        guard let url = registeredURL ?? (recordedBundle?.bundleIdentifier == bundleID ? recordedBundle?.bundleURL : nil)
+        else { return nil }
+        let bundle = Bundle(url: url)
+        let iconName = (bundle?.object(forInfoDictionaryKey: "CFBundleIconFile") as? NSString)?.deletingPathExtension
+        let iconURL = iconName.flatMap { bundle?.url(forResource: $0, withExtension: "icns") }
+        let image = iconURL.flatMap(NSImage.init(contentsOf:)) ?? NSWorkspace.shared.icon(forFile: url.path)
+        Self.iconCache.setObject(image, forKey: key)
+        return image
+    }
+
+    static func identify(in items: [ClipboardEntry.Item], foreground: NSRunningApplication?) -> Self? {
+        if let data = items.lazy.compactMap({ $0.formats[marker] }).first {
+            guard let id = String(data: data, encoding: .utf8), !id.isEmpty else { return nil }
+            let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first
+            let url = app?.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+            let name = app?.localizedName ?? url?.deletingPathExtension().lastPathComponent ?? id
+            return Self(bundleID: id, name: name, inferred: false, bundlePath: url?.path)
+        }
+        guard !items.contains(where: { $0.formats["com.apple.is-remote-clipboard"] != nil }),
+              let foreground, foreground.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+              let id = foreground.bundleIdentifier, let name = foreground.localizedName else { return nil }
+        return Self(bundleID: id, name: name, inferred: true, bundlePath: foreground.bundleURL?.path)
+    }
+}
+
+struct ClipboardEntry: Codable, Identifiable {
+    struct Item: Codable, Equatable {
+        let formats: [String: Data]
+    }
+
+    let id: UUID
+    let date: Date
+    let items: [Item]
+    var source: ClipboardSource?
+
+    var displayedSource: ClipboardSource? {
+        source ?? ClipboardSource.identify(in: items, foreground: nil)
+    }
+
+    private var firstItem: [String: Data] { items.first?.formats ?? [:] }
+
+    private var imageData: Data? {
+        firstItem[NSPasteboard.PasteboardType.png.rawValue] ??
+            firstItem[NSPasteboard.PasteboardType.tiff.rawValue]
+    }
+
+    var thumbnail: NSImage? {
+        guard let data = imageData,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 768
+              ] as CFDictionary) else { return nil }
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    }
+
+    var fileNames: [String] {
+        items.compactMap { item in
+            guard let data = item.formats[NSPasteboard.PasteboardType.fileURL.rawValue],
+                  let string = String(data: data, encoding: .utf8),
+                  let url = URL(string: string) else { return nil }
+            return url.lastPathComponent
+        }
+    }
+
+    var kind: String {
+        if firstItem[NSPasteboard.PasteboardType.fileURL.rawValue] != nil { return "Файлы" }
+        if firstItem[NSPasteboard.PasteboardType.URL.rawValue] != nil { return "Ссылка" }
+        if firstItem[NSPasteboard.PasteboardType.png.rawValue] != nil ||
+            firstItem[NSPasteboard.PasteboardType.tiff.rawValue] != nil { return "Изображение" }
+        if firstItem[NSPasteboard.PasteboardType.rtf.rawValue] != nil ||
+            firstItem[NSPasteboard.PasteboardType.html.rawValue] != nil { return "Форматированный текст" }
+        if firstItem[NSPasteboard.PasteboardType.string.rawValue] != nil { return "Текст" }
+        return "Данные приложения"
+    }
+
+    var title: String {
+        let files = fileNames
+        if !files.isEmpty { return files.joined(separator: ", ") }
+        for type in [NSPasteboard.PasteboardType.string, .URL] {
+            if let data = firstItem[type.rawValue],
+               let string = String(data: data, encoding: .utf8),
+               !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return string
+            }
+        }
+        return kind
+    }
+}
+
+final class ClipboardHistory: ObservableObject {
+    private struct Snapshot: Codable {
+        var entries: [ClipboardEntry]
+        var selectedID: UUID?
+    }
+
+    @Published private(set) var entries: [ClipboardEntry] = []
+    @Published private(set) var selectedID: UUID?
+    @Published private(set) var storageError: String?
+    @Published private(set) var captureNotice: String?
+    @Published private(set) var accessStatus = ""
+
+    @Published var paused = UserDefaults.standard.bool(forKey: "paused") {
+        didSet {
+            UserDefaults.standard.set(paused, forKey: "paused")
+        }
+    }
+
+    @Published var limit = UserDefaults.standard.object(forKey: "historyLimit") as? Int ?? 100 {
+        didSet {
+            UserDefaults.standard.set(limit, forKey: "historyLimit")
+            trim()
+            save()
+        }
+    }
+
+    private let board: NSPasteboard
+    private var observedChange: Int?
+    private var timer: Timer?
+    private let storage: URL
+    private let writer = DispatchQueue(label: "PastaCopypasta.history")
+    private let entrySizeLimit = 32 * 1024 * 1024
+    private let historySizeLimit = 128 * 1024 * 1024
+    private let ignoredTypes = [
+        "org.nspasteboard.ConcealedType",
+        "org.nspasteboard.TransientType",
+        "org.nspasteboard.AutoGeneratedType"
+    ]
+
+    init(
+        board: NSPasteboard = .general,
+        storage: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("PastaCopypasta/History.plist")
+    ) {
+        self.board = board
+        self.storage = storage
+        if let data = try? Data(contentsOf: storage) {
+            do {
+                let snapshot = try PropertyListDecoder().decode(Snapshot.self, from: data)
+                entries = snapshot.entries
+                selectedID = snapshot.selectedID
+            } catch {
+                storageError = "Не удалось открыть сохранённую историю."
+            }
+        }
+    }
+
+    func start() {
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.poll() }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func flush() {
+        writer.sync {}
+    }
+
+    func poll(force: Bool = false) {
+        if #available(macOS 15.4, *) {
+            let status: String
+            switch board.accessBehavior {
+            case .alwaysAllow: status = "Разрешён"
+            case .alwaysDeny: status = "Запрещён"
+            case .ask: status = "Системный запрос"
+            default: status = "Первый доступ ещё не запрошен"
+            }
+            if accessStatus != status { accessStatus = status }
+            if board.accessBehavior == .alwaysDeny && !force {
+                observedChange = nil
+                return
+            }
+        } else if accessStatus.isEmpty {
+            accessStatus = "Поддерживается системой"
+        }
+
+        let change = board.changeCount
+        let firstPoll = observedChange == nil
+        guard force || change != observedChange else { return }
+        if paused {
+            if force { _ = board.pasteboardItems }
+            if !firstPoll && change != observedChange {
+                selectedID = nil
+                save()
+            }
+            observedChange = change
+            return
+        }
+        let foreground = firstPoll ? nil : NSWorkspace.shared.frontmostApplication
+        observedChange = change
+        guard let items = board.pasteboardItems, !items.isEmpty else {
+            if board.changeCount == change {
+                selectedID = nil
+                save()
+            }
+            return
+        }
+        guard !items.contains(where: { item in
+            item.types.contains { ignoredTypes.contains($0.rawValue) }
+        }) else {
+            selectedID = nil
+            captureNotice = "Приложение пометило содержимое как скрытое или временное."
+            save()
+            return
+        }
+
+        var bytes = 0
+        var snapshot: [ClipboardEntry.Item] = []
+        for item in items {
+            var formats: [String: Data] = [:]
+            for type in item.types {
+                guard let data = item.data(forType: type) else { continue }
+                bytes += data.count
+                if bytes <= entrySizeLimit { formats[type.rawValue] = data }
+                if bytes > entrySizeLimit { break }
+            }
+            if bytes > entrySizeLimit { break }
+            if !formats.isEmpty { snapshot.append(.init(formats: formats)) }
+        }
+
+        guard board.changeCount == change else { return }
+        captureNotice = nil
+        guard !snapshot.isEmpty, bytes <= entrySizeLimit else {
+            selectedID = nil
+            captureNotice = bytes > entrySizeLimit
+                ? "Содержимое превышает 32 МБ."
+                : "Приложение не предоставило данные для сохранения."
+            save()
+            return
+        }
+        if firstPoll, entries.first(where: { $0.id == selectedID })?.items == snapshot { return }
+
+        let id = entries.first(where: { $0.items == snapshot })?.id ?? UUID()
+        entries.removeAll { $0.id == id }
+        let source = ClipboardSource.identify(in: snapshot, foreground: foreground)
+        entries.insert(ClipboardEntry(id: id, date: Date(), items: snapshot, source: source), at: 0)
+        selectedID = id
+        trim()
+        save()
+    }
+
+    @discardableResult
+    func select(_ id: UUID) -> Int? {
+        guard let entry = entries.first(where: { $0.id == id }) else { return nil }
+        let items = entry.items.map { snapshot in
+            let item = NSPasteboardItem()
+            for (type, data) in snapshot.formats {
+                item.setData(data, forType: NSPasteboard.PasteboardType(type))
+            }
+            return item
+        }
+        board.clearContents()
+        let written = board.writeObjects(items)
+        observedChange = board.changeCount
+        guard written else {
+            selectedID = nil
+            captureNotice = "Не удалось записать элемент в буфер обмена."
+            save()
+            return nil
+        }
+        selectedID = id
+        captureNotice = nil
+        save()
+        return observedChange
+    }
+
+    func clear() {
+        observedChange = board.changeCount
+        entries = []
+        selectedID = nil
+        captureNotice = nil
+        save()
+    }
+
+    private func trim() {
+        var bytes = 0
+        let retained = entries.prefix(max(1, limit)).prefix { entry in
+            bytes += entry.items.reduce(0) { sum, item in
+                sum + item.formats.values.reduce(0) { $0 + $1.count }
+            }
+            return bytes <= historySizeLimit
+        }
+        if retained.count < entries.count { entries = Array(retained) }
+        if let selectedID, !entries.contains(where: { $0.id == selectedID }) {
+            self.selectedID = nil
+        }
+    }
+
+    private func save() {
+        let snapshot = Snapshot(entries: entries, selectedID: selectedID)
+        writer.async { [weak self, storage] in
+            do {
+                let encoder = PropertyListEncoder()
+                encoder.outputFormat = .binary
+                let data = try encoder.encode(snapshot)
+                try FileManager.default.createDirectory(
+                    at: storage.deletingLastPathComponent(), withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700]
+                )
+                try data.write(to: storage, options: .atomic)
+                DispatchQueue.main.async { [weak self] in
+                    if self?.storageError != nil { self?.storageError = nil }
+                }
+            } catch {
+                DispatchQueue.main.async { [weak self] in
+                    self?.storageError = "Не удалось сохранить историю на диске."
+                }
+            }
+        }
+    }
+}
