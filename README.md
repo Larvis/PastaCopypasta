@@ -74,6 +74,7 @@ Covers repeated copies, selection after a new copy, the item limit, auto-cleanup
 | Open PastaCopypasta in Finder, press Ctrl + Shift + V, or click the menu bar icon | Opens the panel under the menu bar with the current item selected. |
 | Search | Matches content, type and app name. The filters above the list show items of one type. |
 | ↑ ↓ arrows or click an item | Selects an item. Images and groups of files are previewed right in the list. |
+| Trash button at the bottom left | Clears the history: click once, then confirm with “Clear all?” within 3 seconds. Pinned items stay. |
 | Copy button | Puts the selected item on the system clipboard and closes the panel. Paste it with ⌘V. |
 | Paste button, ⌘V or Enter while the history is open | Closes the panel and pastes the selected item into the active field of the app the history was opened from. Without Accessibility permission the item stays on the clipboard. |
 | Esc | Closes the panel. |

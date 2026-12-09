@@ -111,6 +111,8 @@ struct HistoryView: View {
     let choose: (UUID, PasteMode) -> Void
     let openSettings: () -> Void
     let quit: () -> Void
+    /// Первое нажатие на корзину просит подтверждения, второе очищает. Без диалога: панель не теряет фокус.
+    @State private var confirmingClear = false
 
     private var entries: [ClipboardEntry] { state.filtered(history.entries) }
     private var highlightedEntry: ClipboardEntry? { entries.first { $0.id == state.highlightedID } }
@@ -283,8 +285,36 @@ struct HistoryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var clearButton: some View {
+        Group {
+            if confirmingClear {
+                Button(T("Clear all?", "Очистить всё?"), role: .destructive) {
+                    history.clear()
+                    confirmingClear = false
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .help(T("Pinned items will stay.", "Закреплённые записи останутся."))
+            } else {
+                Button {
+                    confirmingClear = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { confirmingClear = false }
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .help(T("Clear history (pinned items stay)", "Очистить историю (закреплённые останутся)"))
+                .accessibilityLabel(T("Clear history", "Очистить историю"))
+                .disabled(!history.entries.contains { !$0.isPinned })
+            }
+        }
+        .controlSize(.small)
+        .focusable(false)
+    }
+
     private var footer: some View {
         HStack(spacing: 8) {
+            clearButton
             if let message = history.storageError ?? history.captureNotice {
                 Text(message).lineLimit(1).help(message)
             } else if history.paused {
