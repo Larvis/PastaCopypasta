@@ -29,7 +29,6 @@ final class PickerState: ObservableObject {
     @Published var query = ""
     @Published var filter: ClipFilter = .all
     @Published var highlightedID: UUID?
-    @Published var pasteNotice: String?
     @Published var quickPaste = true
 
     func filtered(_ entries: [ClipboardEntry]) -> [ClipboardEntry] {
@@ -119,14 +118,6 @@ struct HistoryView: View {
                 entryList
             }
             Divider()
-            if let message = state.pasteNotice {
-                Text(message)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 8)
-            }
             footer
         }
         .background(

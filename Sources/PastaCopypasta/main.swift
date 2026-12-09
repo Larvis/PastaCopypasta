@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var lastExternalApp: NSRunningApplication?
     private var pasteTarget: NSRunningApplication?
     private var pasteJob: UUID?
+    private var askedForAccessibility = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenu()
@@ -102,7 +103,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         remember(NSWorkspace.shared.frontmostApplication)
         pasteTarget = lastExternalApp
         pasteJob = nil
-        picker.pasteNotice = nil
         history.poll()
         history.cleanup()
         picker.quickPaste = preferences.quickPaste
@@ -136,22 +136,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func choose(_ id: UUID, mode: PasteMode) {
-        picker.pasteNotice = nil
         guard let changeCount = history.select(id, plainText: mode == .pastePlain) else { return }
-        guard mode != .copy else {
-            dismissHistory(restoreFocus: true)
-            return
-        }
-        guard CGPreflightPostEventAccess() else {
-            picker.pasteNotice = "Запись в буфере. Для автовставки разрешите «Универсальный доступ» или нажмите Esc, затем ⌘V."
-            return
-        }
-        guard let target = pasteTarget, !target.isTerminated else {
-            picker.pasteNotice = "Запись в буфере. Поставьте курсор в нужное поле и нажмите ⌘V."
-            return
-        }
-
+        // Панель закрывается сразу: и при копировании, и при вставке.
         dismissHistory(restoreFocus: true)
+        guard mode != .copy, let target = pasteTarget, !target.isTerminated else { return }
+        // Нажатие отправляется без предварительной проверки: ответ CGPreflightPostEventAccess
+        // может устареть, пока приложение запущено. Без разрешения macOS просто проигнорирует нажатие,
+        // а запись останется в буфере. Один раз за запуск показываем системный запрос доступа.
+        if !AXIsProcessTrusted(), !askedForAccessibility {
+            askedForAccessibility = true
+            requestAccessibility()
+        }
         let job = UUID()
         pasteJob = job
         sendPaste(to: target, changeCount: changeCount, job: job, attempts: 20)
