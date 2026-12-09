@@ -1,6 +1,27 @@
 import AppKit
 import Carbon
 
+/// Модификатор для вставки по номеру: ⌘1…9, ⌥1…9 или ⌃1…9.
+enum QuickPasteModifier: String, CaseIterable {
+    case command, option, control
+
+    var symbol: String {
+        switch self {
+        case .command: return "⌘"
+        case .option: return "⌥"
+        case .control: return "⌃"
+        }
+    }
+
+    var flags: NSEvent.ModifierFlags {
+        switch self {
+        case .command: return .command
+        case .option: return .option
+        case .control: return .control
+        }
+    }
+}
+
 struct Shortcut: Codable {
     var keyCode: UInt32
     var modifiers: UInt32

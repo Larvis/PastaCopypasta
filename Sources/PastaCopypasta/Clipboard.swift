@@ -98,15 +98,30 @@ struct ClipboardEntry: Codable, Identifiable {
         }
     }
 
-    var kind: String {
-        if firstItem[NSPasteboard.PasteboardType.fileURL.rawValue] != nil { return "Файлы" }
-        if firstItem[NSPasteboard.PasteboardType.URL.rawValue] != nil { return "Ссылка" }
+    enum Kind {
+        case files, link, image, richText, text, data
+
+        var title: String {
+            switch self {
+            case .files: return T("Files", "Файлы")
+            case .link: return T("Link", "Ссылка")
+            case .image: return T("Image", "Изображение")
+            case .richText: return T("Rich text", "Форматированный текст")
+            case .text: return T("Text", "Текст")
+            case .data: return T("App data", "Данные приложения")
+            }
+        }
+    }
+
+    var kind: Kind {
+        if firstItem[NSPasteboard.PasteboardType.fileURL.rawValue] != nil { return .files }
+        if firstItem[NSPasteboard.PasteboardType.URL.rawValue] != nil { return .link }
         if firstItem[NSPasteboard.PasteboardType.png.rawValue] != nil ||
-            firstItem[NSPasteboard.PasteboardType.tiff.rawValue] != nil { return "Изображение" }
+            firstItem[NSPasteboard.PasteboardType.tiff.rawValue] != nil { return .image }
         if firstItem[NSPasteboard.PasteboardType.rtf.rawValue] != nil ||
-            firstItem[NSPasteboard.PasteboardType.html.rawValue] != nil { return "Форматированный текст" }
-        if firstItem[NSPasteboard.PasteboardType.string.rawValue] != nil { return "Текст" }
-        return "Данные приложения"
+            firstItem[NSPasteboard.PasteboardType.html.rawValue] != nil { return .richText }
+        if firstItem[NSPasteboard.PasteboardType.string.rawValue] != nil { return .text }
+        return .data
     }
 
     var title: String {
@@ -119,7 +134,7 @@ struct ClipboardEntry: Codable, Identifiable {
                 return string
             }
         }
-        return kind
+        return kind.title
     }
 }
 
@@ -134,6 +149,8 @@ final class ClipboardHistory: ObservableObject {
     @Published private(set) var storageError: String?
     @Published private(set) var captureNotice: String?
     @Published private(set) var accessStatus = ""
+    /// Растёт только при записи нового копирования: по нему мигает значок в строке меню.
+    @Published private(set) var captureCount = 0
 
     /// Менеджеры паролей и связка ключей: то, что скопировано в них, не записывается.
     static let defaultExcludedApps = [
@@ -147,15 +164,15 @@ final class ClipboardHistory: ObservableObject {
     ]
     static let retentionChoices = [0, 1, 7, 30, 90]
     /// Названия из стандартного списка — для приложений, которые не установлены.
-    static let knownAppNames = [
+    static var knownAppNames: [String: String] {[
         "com.1password.1password": "1Password",
         "com.agilebits.onepassword7": "1Password 7",
         "com.bitwarden.desktop": "Bitwarden",
         "org.keepassxc.keepassxc": "KeePassXC",
         "com.lastpass.LastPass": "LastPass",
-        "com.apple.keychainaccess": "Связка ключей",
-        "com.apple.Passwords": "Пароли"
-    ]
+        "com.apple.keychainaccess": T("Keychain Access", "Связка ключей"),
+        "com.apple.Passwords": T("Passwords", "Пароли")
+    ]}
 
     @Published var paused: Bool {
         didSet { defaults.set(paused, forKey: "paused") }
@@ -223,7 +240,7 @@ final class ClipboardHistory: ObservableObject {
                 entries = snapshot.entries
                 selectedID = snapshot.selectedID
             } catch {
-                storageError = "Не удалось открыть сохранённую историю."
+                storageError = T("Could not open the saved history.", "Не удалось открыть сохранённую историю.")
             }
         }
     }
@@ -242,10 +259,10 @@ final class ClipboardHistory: ObservableObject {
         if #available(macOS 15.4, *) {
             let status: String
             switch board.accessBehavior {
-            case .alwaysAllow: status = "Разрешён"
-            case .alwaysDeny: status = "Запрещён"
-            case .ask: status = "Системный запрос"
-            default: status = "Первый доступ ещё не запрошен"
+            case .alwaysAllow: status = T("Allowed", "Разрешён")
+            case .alwaysDeny: status = T("Denied", "Запрещён")
+            case .ask: status = T("Ask every time", "Системный запрос")
+            default: status = T("Not requested yet", "Первый доступ ещё не запрошен")
             }
             if accessStatus != status { accessStatus = status }
             if board.accessBehavior == .alwaysDeny && !force {
@@ -253,7 +270,7 @@ final class ClipboardHistory: ObservableObject {
                 return
             }
         } else if accessStatus.isEmpty {
-            accessStatus = "Поддерживается системой"
+            accessStatus = T("Allowed by the system", "Поддерживается системой")
         }
 
         let change = board.changeCount
@@ -281,13 +298,13 @@ final class ClipboardHistory: ObservableObject {
             item.types.contains { ignoredTypes.contains($0.rawValue) }
         }) else {
             selectedID = nil
-            captureNotice = "Приложение пометило содержимое как скрытое или временное."
+            captureNotice = T("The app marked the content as concealed or transient.", "Приложение пометило содержимое как скрытое или временное.")
             save()
             return
         }
         if let app = sourceApp(of: items, foreground: foreground), excludedApps.contains(app) {
             selectedID = nil
-            captureNotice = "Скопировано в исключённом приложении — не записано."
+            captureNotice = T("Copied in an excluded app — not saved.", "Скопировано в исключённом приложении — не записано.")
             save()
             return
         }
@@ -311,8 +328,8 @@ final class ClipboardHistory: ObservableObject {
         guard !snapshot.isEmpty, bytes <= entrySizeLimit else {
             selectedID = nil
             captureNotice = bytes > entrySizeLimit
-                ? "Содержимое превышает 32 МБ."
-                : "Приложение не предоставило данные для сохранения."
+                ? T("The content is larger than 32 MB.", "Содержимое превышает 32 МБ.")
+                : T("The app provided no data to save.", "Приложение не предоставило данные для сохранения.")
             save()
             return
         }
@@ -325,6 +342,7 @@ final class ClipboardHistory: ObservableObject {
         entries.insert(ClipboardEntry(id: id, date: now(), items: snapshot, source: source,
                                       pinned: existing?.pinned), at: 0)
         selectedID = id
+        captureCount += 1
         trim()
         save()
     }
@@ -397,7 +415,7 @@ final class ClipboardHistory: ObservableObject {
         observedChange = board.changeCount
         guard written else {
             selectedID = nil
-            captureNotice = "Не удалось записать элемент в буфер обмена."
+            captureNotice = T("Could not write the item to the clipboard.", "Не удалось записать элемент в буфер обмена.")
             save()
             return nil
         }
@@ -453,7 +471,7 @@ final class ClipboardHistory: ObservableObject {
                 }
             } catch {
                 DispatchQueue.main.async { [weak self] in
-                    self?.storageError = "Не удалось сохранить историю на диске."
+                    self?.storageError = T("Could not save the history to disk.", "Не удалось сохранить историю на диске.")
                 }
             }
         }

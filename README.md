@@ -4,11 +4,11 @@
 
 Local clipboard history for macOS 13 and later. Swift, AppKit and SwiftUI, no third-party dependencies. MIT license.
 
-The app interface is in Russian.
+The interface is in English or Russian: it follows the system language, or pick one in Settings → Language.
 
 <p align="center">
-  <img src="docs/screenshots/history-light.png" width="360" alt="Clipboard history, light mode">
-  <img src="docs/screenshots/history-dark.png" width="360" alt="Clipboard history, dark mode">
+  <img src="docs/screenshots/en/history-light.png" width="360" alt="Clipboard history, light mode">
+  <img src="docs/screenshots/en/history-dark.png" width="360" alt="Clipboard history, dark mode">
 </p>
 
 Text, links, images and groups of files in one list, with the source app's icon. The ✓ marks the item that is on the system clipboard right now, 📌 marks a pinned item, and ⌘1…⌘9 show the quick-paste number.
@@ -21,7 +21,7 @@ Text, links, images and groups of files in one list, with the source app's icon.
 | ↑ ↓ | Move through the list |
 | Enter or ⌘V | Paste the selected item where the cursor was |
 | ⌥Enter | Paste as plain text, without formatting |
-| ⌘1 … ⌘9 | Paste item number 1…9 from the visible list (can be turned off) |
+| ⌘1 … ⌘9 | Paste item number 1…9 from the visible list (⌘, ⌥ or ⌃ in settings, or off) |
 | ⌘P | Pin or unpin the selected item |
 | ⌘⌫ | Delete the selected item |
 | Esc | Close the panel |
@@ -32,7 +32,7 @@ Shortcuts use physical key positions, so they work the same in any keyboard layo
 ## Pinning and auto-cleanup
 
 <p align="center">
-  <img src="docs/screenshots/pinned.png" width="360" alt="Pinned items filter">
+  <img src="docs/screenshots/en/pinned.png" width="360" alt="Pinned items filter">
 </p>
 
 Pinned items stay until you unpin them: they are never removed by the item limit, the retention period or «Clear history». Unpinned items are deleted after the retention period chosen in settings (1, 7, 30 or 90 days, or never; 30 days by default) and beyond the item limit (100 by default).
@@ -74,18 +74,20 @@ Covers repeated copies, selection after a new copy, the item limit, auto-cleanup
 | Open PastaCopypasta in Finder, press Ctrl + Shift + V, or click the menu bar icon | Opens the panel under the menu bar with the current item selected. |
 | Search | Matches content, type and app name. The filters above the list show items of one type. |
 | ↑ ↓ arrows or click an item | Selects an item. Images and groups of files are previewed right in the list. |
-| Copy button («Скопировать») | Puts the selected item on the system clipboard and closes the panel. Paste it with ⌘V. |
-| Paste button («Вставить»), ⌘V or Enter while the history is open | Pastes the selected item into the active field of the app the history was opened from. If that app has changed or auto-paste lacks permission, the item stays on the clipboard. |
+| Copy button | Puts the selected item on the system clipboard and closes the panel. Paste it with ⌘V. |
+| Paste button, ⌘V or Enter while the history is open | Closes the panel and pastes the selected item into the active field of the app the history was opened from. Without Accessibility permission the item stays on the clipboard. |
 | Esc | Closes the panel. |
 
 <p align="center">
-  <img src="docs/screenshots/search.png" width="360" alt="Search across file names">
-  <img src="docs/screenshots/settings.png" width="300" alt="Settings window">
+  <img src="docs/screenshots/en/search.png" width="360" alt="Search across file names">
+  <img src="docs/screenshots/en/settings.png" width="300" alt="Settings window">
 </p>
 
 If an item carries the bundle identifier of its source app, the history shows that app's icon and name. Otherwise the app that was active when the copy was detected is treated as the source, and the tooltip marks it as probable. Items with no known source show an icon for their content type.
 
-Settings are behind the gear button in the history panel: change the shortcut, turn ⌘1…⌘9 on or off, launch at login, turn clipboard monitoring on or off, set the history size and retention period, edit excluded apps and clear the history.
+The menu bar icon dims while clipboard monitoring is off and pulses once on every new copy.
+
+Settings are behind the gear button in the history panel: choose the language, change the shortcut, pick the quick-paste keys or turn them off, launch at login, turn clipboard monitoring on or off, set the history size and retention period, edit excluded apps and clear the history.
 
 To paste from the open history, grant PastaCopypasta access in System Settings → Privacy & Security → Accessibility. The request button and current status are in PastaCopypasta settings. On macOS versions that control programmatic clipboard reading, allow PastaCopypasta clipboard access in the system prompt or in macOS settings.
 

@@ -231,5 +231,43 @@ test("Горячие клавиши не зависят от раскладки"
     check(Shortcut.latinKey(for: UInt32(kVK_ANSI_P)) == "P", "⌘P — физическая P (в русской раскладке «З»)")
 }
 
+test("Значок мигает только при новом копировании") {
+    let f = Fixture()
+    let history = f.makeHistory()
+    let start = history.captureCount
+    f.copy("A", in: history)
+    f.copy("B", in: history)
+    check(history.captureCount == start + 2, "два копирования — два импульса")
+    let a = history.entries.first { $0.title == "A" }!.id
+    history.select(a)
+    history.poll()
+    history.remove(a)
+    check(history.captureCount == start + 2, "выбор и удаление не мигают")
+    history.monitoring = false
+    f.copy("C", in: history)
+    check(history.captureCount == start + 2, "при выключенном мониторинге не мигает")
+}
+
+test("Язык интерфейса переключается") {
+    let saved = UserDefaults.standard.string(forKey: "language")
+    UserDefaults.standard.set("english", forKey: "language")
+    check(T("Paste", "Вставить") == "Paste", "английский")
+    check(ClipFilter.pinned.title == "Pinned", "фильтр по-английски: \(ClipFilter.pinned.title)")
+    UserDefaults.standard.set("russian", forKey: "language")
+    check(T("Paste", "Вставить") == "Вставить", "русский")
+    check(ClipFilter.pinned.title == "Закреплённые", "фильтр по-русски")
+    let f = Fixture()
+    let history = f.makeHistory()
+    f.copy("ссылка", extra: [NSPasteboard.PasteboardType.URL.rawValue: "https://example.com"], in: history)
+    check(ClipFilter.links.includes(history.entries[0]), "фильтр «Ссылки» не зависит от языка")
+    if let saved { UserDefaults.standard.set(saved, forKey: "language") } else { UserDefaults.standard.removeObject(forKey: "language") }
+}
+
+test("Модификатор вставки по номеру") {
+    check(QuickPasteModifier.command.flags == .command && QuickPasteModifier.option.flags == .option
+          && QuickPasteModifier.control.flags == .control, "флаги модификаторов")
+    check(QuickPasteModifier.allCases.map(\.symbol) == ["⌘", "⌥", "⌃"], "символы")
+}
+
 print("\nПроверок пройдено: \(passed), провалено: \(failures)")
 exit(failures == 0 ? 0 : 1)

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ApplicationServices
 import Carbon
 import SwiftUI
@@ -15,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var appObserver: NSObjectProtocol?
     private var permissionTimer: Timer?
     private var cleanupTimer: Timer?
+    private var iconObservers: Set<AnyCancellable> = []
     private var lastExternalApp: NSRunningApplication?
     private var pasteTarget: NSRunningApplication?
     private var pasteJob: UUID?
@@ -73,8 +75,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         button.target = self
         button.action = #selector(statusItemClicked(_:))
         button.sendAction(on: .leftMouseUp)
-        button.toolTip = "PastaCopypasta — история буфера"
+        button.toolTip = T("PastaCopypasta — clipboard history", "PastaCopypasta — история буфера")
         button.setAccessibilityLabel("PastaCopypasta")
+        button.wantsLayer = true
+
+        // Мониторинг выключен — значок приглушён; новое копирование — один мягкий импульс.
+        history.$paused
+            .receive(on: RunLoop.main)
+            .sink { [weak button] paused in button?.alphaValue = paused ? 0.4 : 1 }
+            .store(in: &iconObservers)
+        history.$captureCount
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.pulseIcon() }
+            .store(in: &iconObservers)
+    }
+
+    private func pulseIcon() {
+        guard let layer = statusItem?.button?.layer, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let pulse = CAKeyframeAnimation(keyPath: "opacity")
+        pulse.values = [1, 0.25, 1]
+        pulse.keyTimes = [0, 0.4, 1]
+        pulse.duration = 0.55
+        pulse.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeIn)]
+        layer.add(pulse, forKey: "pulse")
     }
 
     @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
@@ -106,6 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         history.poll()
         history.cleanup()
         picker.quickPaste = preferences.quickPaste
+        picker.quickPasteSymbol = preferences.quickPasteModifier.symbol
         settings?.orderOut(nil)
         picker.query = ""
         picker.filter = .all
@@ -206,7 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             } else if let shortcut = Shortcut(event: event) {
                 updateShortcut(shortcut)
             } else {
-                preferences.shortcutMessage = "Нажмите Ctrl, Option или Cmd и букву или цифру. ⌘V зарезервировано."
+                preferences.shortcutMessage = T("Press Ctrl, Option or Cmd with a letter or digit. ⌘V is reserved.", "Нажмите Ctrl, Option или Cmd и букву или цифру. ⌘V зарезервировано.")
             }
             return nil
         }
@@ -216,13 +241,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return nil
         }
         let flags = event.modifierFlags.intersection([.command, .option, .shift, .control])
+        // Клавиши по физическому положению: работают в любой раскладке.
+        if preferences.quickPaste, flags == preferences.quickPasteModifier.flags,
+           let number = Shortcut.digit(for: event.keyCode) {
+            let entries = picker.filtered(history.entries)
+            if number <= entries.count, !event.isARepeat { choose(entries[number - 1].id, mode: .paste) }
+            return nil
+        }
         if flags == .command {
-            // Клавиши по физическому положению: работают в любой раскладке.
-            if preferences.quickPaste, let number = Shortcut.digit(for: event.keyCode) {
-                let entries = picker.filtered(history.entries)
-                if number <= entries.count, !event.isARepeat { choose(entries[number - 1].id, mode: .paste) }
-                return nil
-            }
             if event.keyCode == kVK_ANSI_P {
                 if let id = highlightedID { history.togglePin(id) }
                 return nil
@@ -263,23 +289,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 490, height: 680),
                                   styleMask: [.titled, .closable, .resizable],
                                   backing: .buffered, defer: false)
-            window.title = "Настройки PastaCopypasta"
+            window.title = T("PastaCopypasta Settings", "Настройки PastaCopypasta")
             window.minSize = NSSize(width: 440, height: 540)
             window.isReleasedWhenClosed = false
             window.delegate = self
-            window.contentView = NSHostingView(rootView: SettingsView(
-                history: history, preferences: preferences,
-                record: { [weak self] in self?.startRecording() },
-                resetShortcut: { [weak self] in self?.updateShortcut(.standard) },
-                requestAccessibility: { [weak self] in self?.requestAccessibility() },
-                openPrivacy: { [weak self] pane in self?.openPrivacy(pane) }
-            ))
+            window.contentView = makeSettingsView()
             window.center()
             settings = window
         }
         refreshPermissions()
         NSApp.activate(ignoringOtherApps: true)
         settings?.makeKeyAndOrderFront(nil)
+    }
+
+    private func makeSettingsView() -> NSView {
+        var view = SettingsView(
+            history: history, preferences: preferences,
+            record: { [weak self] in self?.startRecording() },
+            resetShortcut: { [weak self] in self?.updateShortcut(.standard) },
+            requestAccessibility: { [weak self] in self?.requestAccessibility() },
+            openPrivacy: { [weak self] pane in self?.openPrivacy(pane) }
+        )
+        view.languageChanged = { [weak self] in self?.applyLanguage() }
+        return NSHostingView(rootView: view)
+    }
+
+    /// Перерисовывает окна на новом языке: панель истории создаётся заново при каждом открытии.
+    private func applyLanguage() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let settings = self.settings else { return }
+            settings.title = T("PastaCopypasta Settings", "Настройки PastaCopypasta")
+            settings.contentView = self.makeSettingsView()
+            self.statusItem?.button?.toolTip = T("PastaCopypasta — clipboard history", "PastaCopypasta — история буфера")
+        }
     }
 
     private func openPrivacy(_ pane: String) {
@@ -300,7 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func registerInitialShortcut() {
         if !hotKey.register(preferences.shortcut) {
-            preferences.shortcutMessage = "Не удалось зарегистрировать \(preferences.shortcut.label). Выберите другое сочетание."
+            preferences.shortcutMessage = T("Could not register \(preferences.shortcut.label). Choose another shortcut.", "Не удалось зарегистрировать \(preferences.shortcut.label). Выберите другое сочетание.")
         }
     }
 
@@ -323,7 +365,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             preferences.shortcut = shortcut
             preferences.shortcutMessage = ""
         } else {
-            preferences.shortcutMessage = "Сочетание \(shortcut.label) недоступно."
+            preferences.shortcutMessage = T("\(shortcut.label) is not available.", "Сочетание \(shortcut.label) недоступно.")
             registerInitialShortcut()
         }
     }

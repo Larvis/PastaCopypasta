@@ -8,8 +8,15 @@ final class Preferences: ObservableObject {
     @Published var shortcutMessage = ""
     @Published var loginEnabled = SMAppService.mainApp.status == .enabled
     @Published var loginMessage = ""
+    @Published var language = AppLanguage.current {
+        didSet { UserDefaults.standard.set(language.rawValue, forKey: "language") }
+    }
     @Published var quickPaste = UserDefaults.standard.object(forKey: "quickPaste") as? Bool ?? true {
         didSet { UserDefaults.standard.set(quickPaste, forKey: "quickPaste") }
+    }
+    @Published var quickPasteModifier = UserDefaults.standard.string(forKey: "quickPasteModifier")
+        .flatMap(QuickPasteModifier.init) ?? .command {
+        didSet { UserDefaults.standard.set(quickPasteModifier.rawValue, forKey: "quickPasteModifier") }
     }
     @Published var shortcut: Shortcut = {
         guard let data = UserDefaults.standard.data(forKey: "shortcut"),
@@ -28,7 +35,7 @@ final class Preferences: ObservableObject {
         do {
             if enabled { try service.register() } else { try service.unregister() }
             loginMessage = service.status == .requiresApproval
-                ? "Подтвердите запуск в «Объекты входа» в настройках macOS." : ""
+                ? T("Approve it in Login Items in macOS settings.", "Подтвердите запуск в «Объекты входа» в настройках macOS.") : ""
         } catch {
             loginMessage = error.localizedDescription
         }
@@ -44,42 +51,55 @@ struct SettingsView: View {
     let resetShortcut: () -> Void
     let requestAccessibility: () -> Void
     let openPrivacy: (String) -> Void
+    var languageChanged: () -> Void = {}
 
     var body: some View {
         Form {
-            Section("Сочетание клавиш") {
+            Section {
+                Picker(T("Language", "Язык"), selection: $preferences.language) {
+                    ForEach(AppLanguage.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .onChange(of: preferences.language) { _ in languageChanged() }
+            }
+
+            Section(T("Shortcut", "Сочетание клавиш")) {
                 HStack {
-                    Button(preferences.recording ? "Нажмите сочетание…" : preferences.shortcut.label, action: record)
-                        .help("Ctrl, Option или Cmd + буква или цифра. Esc отменяет запись.")
-                    Button("По умолчанию", action: resetShortcut)
+                    Button(preferences.recording ? T("Press a shortcut…", "Нажмите сочетание…") : preferences.shortcut.label, action: record)
+                        .help(T("Ctrl, Option or Cmd + a letter or digit. Esc cancels.", "Ctrl, Option или Cmd + буква или цифра. Esc отменяет запись."))
+                    Button(T("Default", "По умолчанию"), action: resetShortcut)
                 }
                 if !preferences.shortcutMessage.isEmpty {
                     Text(preferences.shortcutMessage).foregroundStyle(.secondary)
                 }
-                Toggle("⌘1–⌘9 вставляют запись по номеру", isOn: $preferences.quickPaste)
-                Text("В открытой истории: ⌥Enter — без форматирования, ⌘P — закрепить, ⌘⌫ — удалить. Клавиши работают в любой раскладке.")
+                Toggle(T("Paste an item by its number", "Вставка записи по номеру"), isOn: $preferences.quickPaste)
+                if preferences.quickPaste {
+                    Picker(T("Keys", "Клавиши"), selection: $preferences.quickPasteModifier) {
+                        ForEach(QuickPasteModifier.allCases, id: \.self) { Text("\($0.symbol)1 … \($0.symbol)9").tag($0) }
+                    }
+                }
+                Text(T("In the open history: ⌥Enter — plain text, ⌘P — pin, ⌘⌫ — delete. Shortcuts work in any keyboard layout.", "В открытой истории: ⌥Enter — без форматирования, ⌘P — закрепить, ⌘⌫ — удалить. Клавиши работают в любой раскладке."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            Section("История") {
-                Toggle("Мониторинг буфера", isOn: $history.monitoring)
-                Picker("Максимум записей", selection: $history.limit) {
+            Section(T("History", "История")) {
+                Toggle(T("Clipboard monitoring", "Мониторинг буфера"), isOn: $history.monitoring)
+                Picker(T("Maximum items", "Максимум записей"), selection: $history.limit) {
                     ForEach([25, 50, 100, 250, 500], id: \.self) { Text("\($0)").tag($0) }
                 }
-                Picker("Хранить записи", selection: $history.retentionDays) {
+                Picker(T("Keep items", "Хранить записи"), selection: $history.retentionDays) {
                     ForEach(ClipboardHistory.retentionChoices, id: \.self) { days in
                         Text(Self.retentionLabel(days)).tag(days)
                     }
                 }
-                Text("Закреплённые записи не удаляются ни по сроку, ни по лимиту.")
+                Text(T("Pinned items are never removed by age or by the limit.", "Закреплённые записи не удаляются ни по сроку, ни по лимиту."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Button("Очистить историю…", role: .destructive) { confirmClear = true }
+                Button(T("Clear history…", "Очистить историю…"), role: .destructive) { confirmClear = true }
             }
 
-            Section("Не записывать из приложений") {
-                Text("Содержимое, помеченное приложением как скрытое (пароли), не записывается никогда. Здесь — приложения, из которых не записывается ничего.")
+            Section(T("Don’t record from apps", "Не записывать из приложений")) {
+                Text(T("Content an app marks as concealed (passwords) is never recorded. Nothing at all is recorded from the apps below.", "Содержимое, помеченное приложением как скрытое (пароли), не записывается никогда. Здесь — приложения, из которых не записывается ничего."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 ForEach(history.excludedApps, id: \.self) { bundleID in
@@ -92,32 +112,32 @@ struct SettingsView: View {
                             Image(systemName: "minus.circle")
                         }
                         .buttonStyle(.borderless)
-                        .accessibilityLabel("Убрать из исключений")
+                        .accessibilityLabel(T("Remove from excluded apps", "Убрать из исключений"))
                     }
                 }
                 HStack {
-                    Button("Добавить приложение…", action: chooseApp)
-                    Button("Стандартный список") { history.resetExcludedApps() }
+                    Button(T("Add App…", "Добавить приложение…"), action: chooseApp)
+                    Button(T("Default List", "Стандартный список")) { history.resetExcludedApps() }
                 }
             }
 
-            Section("Доступ macOS") {
-                LabeledContent("Универсальный доступ", value: preferences.accessibility ? "Разрешён" : "Требуется для ↵")
+            Section(T("macOS Access", "Доступ macOS")) {
+                LabeledContent(T("Accessibility", "Универсальный доступ"), value: preferences.accessibility ? T("Allowed", "Разрешён") : T("Needed for ↵", "Требуется для ↵"))
                 HStack {
-                    Button("Запросить доступ", action: requestAccessibility)
-                    Button("Открыть настройки") { openPrivacy("Privacy_Accessibility") }
+                    Button(T("Request Access", "Запросить доступ"), action: requestAccessibility)
+                    Button(T("Open Settings", "Открыть настройки")) { openPrivacy("Privacy_Accessibility") }
                 }
-                LabeledContent("Буфер обмена", value: history.accessStatus)
+                LabeledContent(T("Clipboard", "Буфер обмена"), value: history.accessStatus)
                 if #available(macOS 15.4, *) {
                     HStack {
-                        Button("Проверить доступ") { history.poll(force: true) }
-                        Button("Открыть настройки") { openPrivacy("Privacy_Pasteboard") }
+                        Button(T("Check Access", "Проверить доступ")) { history.poll(force: true) }
+                        Button(T("Open Settings", "Открыть настройки")) { openPrivacy("Privacy_Pasteboard") }
                     }
                 }
             }
 
-            Section("Запуск") {
-                Toggle("При входе в систему", isOn: Binding(
+            Section(T("Startup", "Запуск")) {
+                Toggle(T("Open at login", "При входе в систему"), isOn: Binding(
                     get: { preferences.loginEnabled },
                     set: { preferences.setLogin($0) }
                 ))
@@ -127,16 +147,16 @@ struct SettingsView: View {
             }
 
             Section {
-                LabeledContent("Версия", value: Self.version)
+                LabeledContent(T("Version", "Версия"), value: Self.version)
             }
         }
         .formStyle(.grouped)
         .frame(minWidth: 440, minHeight: 600)
-        .alert("Очистить историю буфера?", isPresented: $confirmClear) {
-            Button("Очистить", role: .destructive) { history.clear() }
-            Button("Отмена", role: .cancel) {}
+        .alert(T("Clear the clipboard history?", "Очистить историю буфера?"), isPresented: $confirmClear) {
+            Button(T("Clear", "Очистить"), role: .destructive) { history.clear() }
+            Button(T("Cancel", "Отмена"), role: .cancel) {}
         } message: {
-            Text("Закреплённые записи останутся.")
+            Text(T("Pinned items will stay.", "Закреплённые записи останутся."))
         }
     }
 
@@ -148,9 +168,9 @@ struct SettingsView: View {
 
     static func retentionLabel(_ days: Int) -> String {
         switch days {
-        case 0: return "Всегда"
-        case 1: return "1 день"
-        default: return "\(days) дней"
+        case 0: return T("Forever", "Всегда")
+        case 1: return T("1 day", "1 день")
+        default: return T("\(days) days", "\(days) дней")
         }
     }
 
@@ -159,7 +179,7 @@ struct SettingsView: View {
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         panel.allowedContentTypes = [.application]
         panel.allowsMultipleSelection = true
-        panel.prompt = "Исключить"
+        panel.prompt = T("Exclude", "Исключить")
         guard panel.runModal() == .OK else { return }
         for url in panel.urls {
             if let id = Bundle(url: url)?.bundleIdentifier { history.exclude(id) }
@@ -184,7 +204,7 @@ private struct AppLabel: View {
                 Image(systemName: "app.dashed").frame(width: 18, height: 18).foregroundStyle(.secondary)
                 Text(ClipboardHistory.knownAppNames[bundleID] ?? bundleID)
                     .foregroundStyle(.secondary)
-                    .help("\(bundleID) — не установлено")
+                    .help(T("\(bundleID) — not installed", "\(bundleID) — не установлено"))
             }
         }
     }

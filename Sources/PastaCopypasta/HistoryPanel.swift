@@ -5,22 +5,28 @@ enum PasteMode {
     case copy, paste, pastePlain
 }
 
-enum ClipFilter: String, CaseIterable {
-    case all = "Все"
-    case pinned = "Закреплённые"
-    case text = "Текст"
-    case links = "Ссылки"
-    case files = "Файлы"
-    case images = "Фото"
+enum ClipFilter: CaseIterable {
+    case all, pinned, text, links, files, images
+
+    var title: String {
+        switch self {
+        case .all: return T("All", "Все")
+        case .pinned: return T("Pinned", "Закреплённые")
+        case .text: return T("Text", "Текст")
+        case .links: return T("Links", "Ссылки")
+        case .files: return T("Files", "Файлы")
+        case .images: return T("Images", "Фото")
+        }
+    }
 
     func includes(_ entry: ClipboardEntry) -> Bool {
         switch self {
         case .all: return true
         case .pinned: return entry.isPinned
-        case .text: return entry.kind == "Текст" || entry.kind == "Форматированный текст"
-        case .links: return entry.kind == "Ссылка"
-        case .files: return entry.kind == "Файлы"
-        case .images: return entry.kind == "Изображение"
+        case .text: return entry.kind == .text || entry.kind == .richText
+        case .links: return entry.kind == .link
+        case .files: return entry.kind == .files
+        case .images: return entry.kind == .image
         }
     }
 }
@@ -30,13 +36,14 @@ final class PickerState: ObservableObject {
     @Published var filter: ClipFilter = .all
     @Published var highlightedID: UUID?
     @Published var quickPaste = true
+    @Published var quickPasteSymbol = "⌘"
 
     func filtered(_ entries: [ClipboardEntry]) -> [ClipboardEntry] {
         entries.filter { entry in
             filter.includes(entry) && (
                 query.isEmpty ||
                 entry.title.localizedCaseInsensitiveContains(query) ||
-                entry.kind.localizedCaseInsensitiveContains(query) ||
+                entry.kind.title.localizedCaseInsensitiveContains(query) ||
                 entry.displayedSource?.name.localizedCaseInsensitiveContains(query) == true
             )
         }
@@ -66,7 +73,7 @@ final class HistoryPanel: NSPanel {
         let left = min(max(point.x - width / 2, area.minX + 10), area.maxX - width - 10)
         super.init(contentRect: NSRect(x: left, y: top - height, width: width, height: height),
                    styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        title = "История буфера"
+        title = T("Clipboard history", "История буфера")
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
@@ -152,28 +159,28 @@ struct HistoryView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("История буфера")
+                Text(T("Clipboard history", "История буфера"))
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Menu {
-                    Toggle("Мониторинг буфера", isOn: $history.monitoring)
-                    Button("Настройки…", action: openSettings)
+                    Toggle(T("Clipboard monitoring", "Мониторинг буфера"), isOn: $history.monitoring)
+                    Button(T("Settings…", "Настройки…"), action: openSettings)
                     Divider()
-                    Button("Выйти", action: quit)
+                    Button(T("Quit", "Выйти"), action: quit)
                 } label: {
                     Image(systemName: "gearshape")
-                        .accessibilityLabel("Меню настроек")
+                        .accessibilityLabel(T("Settings menu", "Меню настроек"))
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
             }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Поиск по истории", text: $state.query)
+                TextField(T("Search history", "Поиск по истории"), text: $state.query)
                     .textFieldStyle(.plain)
                     .focused($searchFocused)
-                    .accessibilityLabel("Поиск по истории")
+                    .accessibilityLabel(T("Search history", "Поиск по истории"))
                 if !state.query.isEmpty {
                     Button {
                         state.query = ""
@@ -182,7 +189,7 @@ struct HistoryView: View {
                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Очистить поиск")
+                    .accessibilityLabel(T("Clear search", "Очистить поиск"))
                 }
             }
             .padding(.horizontal, 10)
@@ -194,7 +201,7 @@ struct HistoryView: View {
                         Button {
                             state.filter = filter
                         } label: {
-                            Text(filter.rawValue)
+                            Text(filter.title)
                                 .font(.caption.weight(state.filter == filter ? .semibold : .regular))
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 5)
@@ -204,6 +211,7 @@ struct HistoryView: View {
                                 )
                         }
                         .buttonStyle(.plain)
+                        .focusable(false)
                         .accessibilityAddTraits(state.filter == filter ? .isSelected : [])
                     }
                 }
@@ -224,10 +232,12 @@ struct HistoryView: View {
                                 entry: entry,
                                 selected: entry.id == state.highlightedID,
                                 inClipboard: entry.id == history.selectedID,
-                                number: state.quickPaste && index < 9 ? index + 1 : nil
+                                number: state.quickPaste && index < 9 ? index + 1 : nil,
+                                numberSymbol: state.quickPasteSymbol
                             )
                         }
                         .buttonStyle(.plain)
+                        .focusable(false)
                         .contextMenu { menu(for: entry) }
                         .id(entry.id)
                     }
@@ -246,14 +256,14 @@ struct HistoryView: View {
 
     @ViewBuilder
     private func menu(for entry: ClipboardEntry) -> some View {
-        Button("Вставить") { choose(entry.id, .paste) }
+        Button(T("Paste", "Вставить")) { choose(entry.id, .paste) }
         if entry.plainText != nil {
-            Button("Вставить без форматирования") { choose(entry.id, .pastePlain) }
+            Button(T("Paste as plain text", "Вставить без форматирования")) { choose(entry.id, .pastePlain) }
         }
-        Button("Скопировать") { choose(entry.id, .copy) }
+        Button(T("Copy", "Скопировать")) { choose(entry.id, .copy) }
         Divider()
-        Button(entry.isPinned ? "Открепить" : "Закрепить") { history.togglePin(entry.id) }
-        Button("Удалить", role: .destructive) { history.remove(entry.id) }
+        Button(entry.isPinned ? T("Unpin", "Открепить") : T("Pin", "Закрепить")) { history.togglePin(entry.id) }
+        Button(T("Delete", "Удалить"), role: .destructive) { history.remove(entry.id) }
     }
 
     private var emptyState: some View {
@@ -262,10 +272,10 @@ struct HistoryView: View {
             Image(systemName: isEmptyHistory ? "clipboard" : "magnifyingglass")
                 .font(.system(size: 28, weight: .light))
                 .foregroundStyle(.secondary)
-            Text(isEmptyHistory ? "История пуста" : "Ничего не найдено")
+            Text(isEmptyHistory ? T("History is empty", "История пуста") : T("Nothing found", "Ничего не найдено"))
                 .font(.headline)
             if isEmptyHistory && !history.paused {
-                Text("Скопируйте текст, изображение или файлы.")
+                Text(T("Copy some text, an image or files.", "Скопируйте текст, изображение или файлы."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -278,27 +288,27 @@ struct HistoryView: View {
             if let message = history.storageError ?? history.captureNotice {
                 Text(message).lineLimit(1).help(message)
             } else if history.paused {
-                Text("Мониторинг выключен")
+                Text(T("Monitoring is off", "Мониторинг выключен"))
             } else {
-                Text("Записей: \(entries.count)")
+                Text(T("Items: \(entries.count)", "Записей: \(entries.count)"))
                     .monospacedDigit()
             }
             Spacer(minLength: 4)
             Button {
                 if let id = highlightedEntry?.id { choose(id, .copy) }
             } label: {
-                Label("Скопировать", systemImage: "doc.on.doc")
+                Label(T("Copy", "Скопировать"), systemImage: "doc.on.doc")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(highlightedEntry == nil)
-            Button("Вставить") {
+            Button(T("Paste", "Вставить")) {
                 if let id = highlightedEntry?.id { choose(id, .paste) }
             }
             .buttonStyle(.borderedProminent)
             .tint(.gray)
             .controlSize(.small)
-            .help("⌘V или Enter; ⌥Enter — без форматирования")
+            .help(T("⌘V or Enter; ⌥Enter — plain text", "⌘V или Enter; ⌥Enter — без форматирования"))
             .disabled(highlightedEntry == nil)
         }
         .font(.caption)
@@ -313,12 +323,13 @@ private struct ClipRow: View {
     let selected: Bool
     let inClipboard: Bool
     let number: Int?
+    var numberSymbol = "⌘"
 
     private var icon: String {
         switch entry.kind {
-        case "Изображение": return "photo"
-        case "Файлы": return "folder"
-        case "Ссылка": return "link"
+        case .image: return "photo"
+        case .files: return "folder"
+        case .link: return "link"
         default: return "text.alignleft"
         }
     }
@@ -341,12 +352,12 @@ private struct ClipRow: View {
                 }
             }
             .frame(width: 28, height: 28)
-            .help(source.map { $0.inferred ? "Вероятный источник: \($0.name)" : $0.name } ?? entry.kind)
+            .help(source.map { $0.inferred ? T("Probable source: \($0.name)", "Вероятный источник: \($0.name)") : $0.name } ?? entry.kind.title)
             .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    Text(source?.name ?? entry.kind)
+                    Text(source?.name ?? entry.kind.title)
                         .fontWeight(.medium)
                         .lineLimit(1)
                     if !files.isEmpty {
@@ -357,20 +368,20 @@ private struct ClipRow: View {
                     Spacer(minLength: 4)
                     if entry.isPinned {
                         Image(systemName: "pin.fill")
-                            .accessibilityLabel("Закреплено")
+                            .accessibilityLabel(T("Pinned", "Закреплено"))
                     }
                     Text(entry.date, style: .time)
                         .monospacedDigit()
                     if inClipboard {
                         Image(systemName: "checkmark.circle")
-                            .accessibilityLabel("В системном буфере")
+                            .accessibilityLabel(T("On the system clipboard", "В системном буфере"))
                     }
                     if let number {
-                        Text("⌘\(number)")
+                        Text("\(numberSymbol)\(number)")
                             .monospacedDigit()
                             .padding(.horizontal, 4)
                             .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 4))
-                            .accessibilityLabel("Быстрая вставка: Command \(number)")
+                            .accessibilityLabel(T("Quick paste: \(numberSymbol)\(number)", "Быстрая вставка: \(numberSymbol)\(number)"))
                     }
                 }
                 .font(.caption)
@@ -385,7 +396,7 @@ private struct ClipRow: View {
                                 .truncationMode(.middle)
                         }
                         if files.count > 3 {
-                            Text("Ещё \(files.count - 3)")
+                            Text(T("\(files.count - 3) more", "Ещё \(files.count - 3)"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -397,7 +408,7 @@ private struct ClipRow: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .frame(height: 116)
                         .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                        .accessibilityLabel("Превью изображения")
+                        .accessibilityLabel(T("Image preview", "Превью изображения"))
                 } else {
                     Text(entry.title.prefix(500))
                         .font(.callout)
