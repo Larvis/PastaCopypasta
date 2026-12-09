@@ -85,7 +85,7 @@ Covers repeated copies, selection after a new copy, the item limit, auto-cleanup
 
 If an item carries the bundle identifier of its source app, the history shows that app's icon and name. Otherwise the app that was active when the copy was detected is treated as the source, and the tooltip marks it as probable. Items with no known source show an icon for their content type.
 
-Settings are behind the gear button in the history panel: change the shortcut, turn ⌘1…⌘9 on or off, launch at login, pause recording, set the history size and retention period, edit excluded apps and clear the history.
+Settings are behind the gear button in the history panel: change the shortcut, turn ⌘1…⌘9 on or off, launch at login, turn clipboard monitoring on or off, set the history size and retention period, edit excluded apps and clear the history.
 
 To paste from the open history, grant PastaCopypasta access in System Settings → Privacy & Security → Accessibility. The request button and current status are in PastaCopypasta settings. On macOS versions that control programmatic clipboard reading, allow PastaCopypasta clipboard access in the system prompt or in macOS settings.
 

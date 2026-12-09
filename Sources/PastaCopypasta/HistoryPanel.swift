@@ -157,12 +157,10 @@ struct HistoryView: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Menu {
-                    Button(history.paused ? "Возобновить запись" : "Приостановить запись") {
-                        history.paused.toggle()
-                    }
+                    Toggle("Мониторинг буфера", isOn: $history.monitoring)
                     Button("Настройки…", action: openSettings)
                     Divider()
-                    Button("Завершить PastaCopypasta", action: quit)
+                    Button("Выйти", action: quit)
                 } label: {
                     Image(systemName: "gearshape")
                         .accessibilityLabel("Меню настроек")
@@ -280,7 +278,7 @@ struct HistoryView: View {
             if let message = history.storageError ?? history.captureNotice {
                 Text(message).lineLimit(1).help(message)
             } else if history.paused {
-                Text("Запись на паузе")
+                Text("Мониторинг выключен")
             } else {
                 Text("Записей: \(entries.count)")
                     .monospacedDigit()

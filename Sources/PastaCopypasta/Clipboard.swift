@@ -161,6 +161,12 @@ final class ClipboardHistory: ObservableObject {
         didSet { defaults.set(paused, forKey: "paused") }
     }
 
+    /// «Мониторинг буфера» в интерфейсе — обратная сторона паузы.
+    var monitoring: Bool {
+        get { !paused }
+        set { paused = !newValue }
+    }
+
     /// Сколько незакреплённых записей хранить.
     @Published var limit: Int {
         didSet {

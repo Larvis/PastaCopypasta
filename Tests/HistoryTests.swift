@@ -209,6 +209,18 @@ test("Старая история без поля закрепления отк�
     check(f.texts(history) == ["старое"] && history.entries[0].isPinned == false, "получено \(f.texts(history))")
 }
 
+test("Мониторинг буфера включён по умолчанию и выключается") {
+    let f = Fixture()
+    let history = f.makeHistory()
+    check(history.monitoring && !history.paused, "по умолчанию мониторинг включён")
+    history.monitoring = false
+    f.copy("не записывать", in: history)
+    check(history.entries.isEmpty && history.paused, "при выключенном мониторинге ничего не записывается")
+    history.monitoring = true
+    f.copy("записать", in: history)
+    check(f.texts(history) == ["записать"], "после включения запись идёт: \(f.texts(history))")
+}
+
 test("Горячие клавиши не зависят от раскладки") {
     // Сочетание, записанное в русской раскладке, хранит «М», но клавиша физически V.
     let recordedInRussian = Shortcut(keyCode: UInt32(kVK_ANSI_V), modifiers: UInt32(controlKey | shiftKey), key: "М")

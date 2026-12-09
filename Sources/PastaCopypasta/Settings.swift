@@ -63,7 +63,7 @@ struct SettingsView: View {
             }
 
             Section("История") {
-                Toggle("Приостановить запись", isOn: $history.paused)
+                Toggle("Мониторинг буфера", isOn: $history.monitoring)
                 Picker("Максимум записей", selection: $history.limit) {
                     ForEach([25, 50, 100, 250, 500], id: \.self) { Text("\($0)").tag($0) }
                 }
@@ -125,6 +125,10 @@ struct SettingsView: View {
                     Text(preferences.loginMessage).foregroundStyle(.secondary)
                 }
             }
+
+            Section {
+                LabeledContent("Версия", value: Self.version)
+            }
         }
         .formStyle(.grouped)
         .frame(minWidth: 440, minHeight: 600)
@@ -134,6 +138,12 @@ struct SettingsView: View {
         } message: {
             Text("Закреплённые записи останутся.")
         }
+    }
+
+    static var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "—"
+        return (info?["CFBundleVersion"] as? String).map { "\(short) (\($0))" } ?? short
     }
 
     static func retentionLabel(_ days: Int) -> String {
